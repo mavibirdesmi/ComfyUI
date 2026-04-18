@@ -815,6 +815,18 @@ class PromptServer():
 
             return web.Response(status=200)
 
+        @routes.post("/server/stop")
+        async def post_server_stop(request):
+            logging.info("Server stop requested via API")
+            # Schedule the shutdown so the response can be sent first
+            async def _shutdown():
+                await asyncio.sleep(0.1)
+                await self.close()
+                raise KeyboardInterrupt()
+
+            asyncio.ensure_future(_shutdown())
+            return web.json_response({"status": "stopping"})
+
         @routes.post("/free")
         async def post_free(request):
             json_data = await request.json()
@@ -842,6 +854,14 @@ class PromptServer():
     async def setup(self):
         timeout = aiohttp.ClientTimeout(total=None) # no timeout
         self.client_session = aiohttp.ClientSession(timeout=timeout)
+
+    async def close(self):
+        if self.client_session:
+            await self.client_session.close()
+            self.client_session = None
+        if hasattr(self, 'runner') and self.runner:
+            await self.runner.cleanup()
+            self.runner = None
 
     def add_routes(self):
         self.user_manager.add_routes(self.routes)
@@ -1030,7 +1050,8 @@ class PromptServer():
         await self.start_multi_address([(address, port)], call_on_start=call_on_start)
 
     async def start_multi_address(self, addresses, call_on_start=None, verbose=True):
-        runner = web.AppRunner(self.app, access_log=None)
+        self.runner = web.AppRunner(self.app, access_log=None)
+        runner = self.runner
         await runner.setup()
         ssl_ctx = None
         scheme = "http"
